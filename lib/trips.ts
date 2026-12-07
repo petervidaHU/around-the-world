@@ -1,5 +1,13 @@
-export type Trip = {
-  id: string;
+export type TripImage = {
+  src: string;
+  alt: string;
+  caption: string;
+  width: number;
+  height: number;
+};
+
+// Fields the table edits directly.
+export type TripDraft = {
   name: string;
   destination: string;
   startDate: string;
@@ -7,7 +15,16 @@ export type Trip = {
   notes: string;
 };
 
-export type TripDraft = Omit<Trip, "id">;
+// Full trip. `slug` is used in the URL (/trip/<slug>); the optional fields
+// are only shown on the trip detail page.
+export type Trip = TripDraft & {
+  id: string;
+  slug: string;
+  subtitle?: string;
+  mainText?: string;
+  countries?: string[];
+  images?: TripImage[];
+};
 
 export const EMPTY_TRIP_DRAFT: TripDraft = {
   name: "",
@@ -25,17 +42,41 @@ export const TRIP_FIELDS: { key: keyof TripDraft; label: string; type: "text" | 
   { key: "notes", label: "Notes", type: "text" },
 ];
 
+export function slugify(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 export const SEED_TRIPS: Trip[] = [
   {
     id: "seed-1",
+    slug: "summer-road-trip-portugal",
     name: "Summer road trip",
     destination: "Portugal",
     startDate: "2024-07-01",
     endDate: "2024-07-14",
     notes: "Coast drive from Lisbon to Porto",
+    subtitle: "Two weeks along the Atlantic coast",
+    mainText:
+      "We started in Lisbon, rented a small car and followed the coast north.\n\nThe highlights were the cliffs near Sagres, the sunsets in Nazaré and the pastel de nata in every town.",
+    countries: ["Portugal", "Spain"],
+    images: [
+      {
+        src: "/globe.svg",
+        alt: "Illustration of a globe",
+        caption: "Placeholder image from the route.",
+        width: 200,
+        height: 200,
+      },
+    ],
   },
   {
     id: "seed-2",
+    slug: "city-break-kyoto",
     name: "City break",
     destination: "Kyoto, Japan",
     startDate: "2025-04-03",
@@ -43,3 +84,11 @@ export const SEED_TRIPS: Trip[] = [
     notes: "Cherry blossom season",
   },
 ];
+
+export function getTripBySlug(slug: string): Trip | undefined {
+  return SEED_TRIPS.find((trip) => trip.slug === slug);
+}
+
+export function getAllTripSlugs(): string[] {
+  return SEED_TRIPS.map((trip) => trip.slug);
+}

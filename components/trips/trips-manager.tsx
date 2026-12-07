@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { EMPTY_TRIP_DRAFT, SEED_TRIPS, TRIP_FIELDS, type Trip, type TripDraft } from "@/lib/trips";
+import Link from "next/link";
+import { EMPTY_TRIP_DRAFT, SEED_TRIPS, TRIP_FIELDS, slugify, type Trip, type TripDraft } from "@/lib/trips";
 
 const inputClass =
   "w-full rounded-md border border-black/15 bg-white px-2 py-1 text-sm dark:border-white/15 dark:bg-zinc-900";
@@ -23,7 +24,9 @@ export function TripsManager() {
 
   function saveNew(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setTrips((prev) => [...prev, { id: crypto.randomUUID(), ...draft }]);
+    const id = crypto.randomUUID();
+    const slug = `${slugify(draft.name) || "trip"}-${id.slice(0, 8)}`;
+    setTrips((prev) => [...prev, { id, slug, ...draft }]);
     setAdding(false);
   }
 
@@ -41,7 +44,7 @@ export function TripsManager() {
 
   function saveEdit(event: FormEvent<HTMLFormElement>, id: string) {
     event.preventDefault();
-    setTrips((prev) => prev.map((t) => (t.id === id ? { id, ...editDraft } : t)));
+    setTrips((prev) => prev.map((t) => (t.id === id ? { ...t, ...editDraft } : t)));
     setEditingId(null);
   }
 
@@ -152,7 +155,11 @@ export function TripsManager() {
                 </tr>
               ) : (
                 <tr key={trip.id} className="align-top">
-                  <td className="px-3 py-2 font-medium">{trip.name}</td>
+                  <td className="px-3 py-2 font-medium">
+                    <Link href={`/trip/${trip.slug}`} className="hover:underline">
+                      {trip.name}
+                    </Link>
+                  </td>
                   <td className="px-3 py-2">{trip.destination}</td>
                   <td className="px-3 py-2 whitespace-nowrap">{trip.startDate}</td>
                   <td className="px-3 py-2 whitespace-nowrap">{trip.endDate}</td>
