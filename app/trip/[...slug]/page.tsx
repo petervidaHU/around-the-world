@@ -1,22 +1,32 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { connection } from "next/server";
-import { notFound } from "next/navigation";
-import { cache, Suspense } from "react";
+import { notFound, permanentRedirect } from "next/navigation";
+import { Suspense } from "react";
 import { FigureImage } from "@/components/figure-image";
 import { PageSubtitle } from "@/components/page-subtitle";
 import { PageTitle } from "@/components/page-title";
-import { findTripBySlug } from "@/lib/trips-repo";
+import { findTripBySlug, listTripSlugs } from "@/lib/trips-repo";
 
 type TripPageProps = {
   params: Promise<{ slug: string[] }>;
 };
 
-// One query per request, shared by the metadata and the page.
-const getTrip = cache(async (slug: string) => {
-  await connection();
-  return findTripBySlug(slug);
-});
+// LEARN: `generateStaticParams` tells Next.js which URLs to prerender at build
+// time. For a catch-all `[...slug]` each entry is `{ slug: string[] }`, an
+// ARRAY of segments (ours always has one).
+// With Cache Components it must return AT LEAST ONE entry (an empty array is a
+// build error), because Next.js uses a sample to verify the route doesn't read
+// cookies()/headers() outside Suspense. Trips created later are not in this
+// list: they render on first visit (inside the <Suspense> below), are cached,
+// and are then served like any prerendered page.
+export async function generateStaticParams() {
+  const slugs = await listTripSlugs();
+  return slugs.map((slug) => ({ slug: [slug] }));
+}
+
+// LEARN: the old `cache(() => connection() ...)` wrapper is gone. `findTripBySlug`
+// is itself cached, so calling it from both `generateMetadata` and the page runs
+// the query once and shares the result; no per-request dedupe helper needed.
 
 function formatDate(iso: string): string {
   if (!iso) return "?";
@@ -30,7 +40,7 @@ function formatDate(iso: string): string {
 
 export async function generateMetadata({ params }: TripPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const trip = await getTrip(slug.join("/"));
+  const trip = await findTripBySlug(slug[0]);
   return { title: trip ? trip.name : "Trip not found" };
 }
 
@@ -50,8 +60,17 @@ function TripSkeleton() {
 // rest of the page can render without waiting for it.
 async function TripContent({ params }: TripPageProps) {
   const { slug } = await params;
-  const trip = await getTrip(slug.join("/"));
 
+  // LEARN: `[...slug]` also matches /trip/a/b/c. Our slugs have ONE segment, so
+  // extra segments are a mistyped or legacy URL. `permanentRedirect` answers 308
+  // ("moved for good") so browsers and search engines remember the canonical URL;
+  // `redirect` would be a 307 (temporary). Both throw, like `notFound()` below.
+  if (slug.length > 1) permanentRedirect(`/trip/${slug[0]}`);
+
+  const trip = await findTripBySlug(slug[0]);
+
+  // LEARN: `notFound()` throws, stops rendering and shows the closest
+  // not-found.tsx. Unlike a redirect, the URL stays and the page is "missing".
   if (!trip) {
     notFound();
   }
@@ -71,6 +90,21 @@ async function TripContent({ params }: TripPageProps) {
           </p>
         )}
       </header>
+
+      {trip.tags.length > 0 && (
+        <ul className="flex flex-wrap gap-2" aria-label="Tags">
+          {trip.tags.map((tag) => (
+            <li key={tag.id}>
+              <Link
+                href={`/trips?tag=${encodeURIComponent(tag.slug)}`}
+                className="rounded-full bg-zinc-100 px-3 py-1 text-sm hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"
+              >
+                #{tag.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
 
       {trip.countries && trip.countries.length > 0 && (
         <ul className="flex flex-wrap gap-2" aria-label="Countries visited">

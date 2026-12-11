@@ -27,11 +27,11 @@ const TRIPS = [
   ["prague-weekend-2023", "Prague weekend", "Prague, Czechia", "2023-11-10", "2023-11-12", "Old town and beer halls", null, ["Czechia"]],
   ["peru-bolivia-2024", "Andes expedition", "Peru and Bolivia", "2024-02-03", "2024-02-25", "Machu Picchu, Lake Titicaca, Uyuni salt flats", "Three weeks above 3000 metres", ["Peru", "Bolivia"]],
   ["amsterdam-tulips-2024", "Tulip season", "Amsterdam, Netherlands", "2024-04-19", "2024-04-22", "Keukenhof and canal cruise", null, ["Netherlands"]],
-  ["alps-cycling-2024", "Alps by bike", "Alps", "2024-06-08", "2024-06-18", "Cycling over famous passes", "Climbing the Stelvio and Grossglockner", ["Austria", "Italy", "Switzerland"]],
+  ["alps-cycling-2024", "Alps by bike", "Alps", "2024-06-08", "2024-06-18", "Cycling over famous passes", "Climbing the Stelvio and Grossglockner", ["Austria", "Italy"]],
   ["sicily-family-2024", "Sicily with family", "Sicily, Italy", "2024-08-17", "2024-08-31", "Palermo, Etna and beaches", null, ["Italy"]],
   ["istanbul-2024", "Istanbul", "Istanbul, Türkiye", "2024-10-04", "2024-10-09", "Bazaars and Bosphorus", "Where Europe meets Asia", ["Türkiye"]],
-  ["lapland-northern-lights-2025", "Northern lights", "Lapland, Finland", "2025-01-24", "2025-01-30", "Husky safari and aurora hunting", "Minus 25 degrees and green skies", ["Finland", "Sweden"]],
-  ["south-africa-safari-2025", "Safari and Cape Town", "South Africa", "2025-03-08", "2025-03-23", "Kruger safari, Garden Route, Cape Town", "Big five and the Cape of Good Hope", ["South Africa", "Eswatini"]],
+  ["lapland-northern-lights-2025", "Northern lights", "Lapland, Finland", "2025-01-24", "2025-01-30", "Husky safari and aurora hunting", "Minus 25 degrees and green skies", ["Finland"]],
+  ["south-africa-safari-2025", "Safari and Cape Town", "South Africa", "2025-03-08", "2025-03-23", "Kruger safari, Garden Route, Cape Town", "Big five and the Cape of Good Hope", ["South Africa"]],
   ["mexico-yucatan-2025", "Yucatán peninsula", "Mexico", "2025-05-10", "2025-05-24", "Cenotes, Mayan ruins, Tulum", null, ["Mexico"]],
   ["baltic-road-trip-2025", "Baltic road trip", "Baltic states", "2025-07-12", "2025-07-22", "Vilnius, Riga, Tallinn", "Three capitals in ten days", ["Lithuania", "Latvia", "Estonia"]],
   ["london-weekend-2025", "London weekend", "London, UK", "2025-09-26", "2025-09-28", "West End show", null, ["United Kingdom"]],
@@ -42,6 +42,47 @@ const TRIPS = [
   ["copenhagen-2027", "Copenhagen", "Copenhagen, Denmark", "2027-02-12", "2027-02-15", "Planned: design museums", null, ["Denmark"]],
   ["patagonia-someday", "Patagonia someday", "Patagonia", null, null, "Dream trip, no dates yet", null, ["Argentina", "Chile"]],
 ];
+
+// slug -> tag names. Applied (idempotently) to whichever of these trips exist.
+const TAGS = {
+  "summer-road-trip-portugal": ["road trip", "beach", "food"],
+  "city-break-kyoto": ["city break", "culture"],
+  "iceland-ring-road-2019": ["road trip", "nature", "adventure"],
+  "rome-long-weekend-2019": ["city break", "food", "culture"],
+  "vietnam-north-to-south-2019": ["backpacking", "food", "adventure"],
+  "vienna-christmas-markets-2019": ["city break", "winter"],
+  "morocco-desert-2020": ["adventure", "culture"],
+  "lake-balaton-2020": ["family", "beach"],
+  "croatia-sailing-2020": ["beach", "sailing"],
+  "tatra-hiking-2021": ["hiking", "nature"],
+  "greek-islands-2021": ["beach", "food"],
+  "paris-weekend-2021": ["city break", "culture", "food"],
+  "canary-winter-sun-2022": ["beach", "hiking", "winter"],
+  "scotland-highlands-2022": ["road trip", "hiking", "nature"],
+  "balkan-backpacking-2022": ["backpacking", "adventure"],
+  "new-york-2022": ["city break", "culture"],
+  "thailand-islands-2022": ["beach", "backpacking", "winter"],
+  "berlin-work-trip-2023": ["work", "city break"],
+  "japan-golden-route-2023": ["culture", "food", "city break"],
+  "norway-fjords-2023": ["hiking", "nature"],
+  "usa-west-coast-2023": ["road trip", "nature", "adventure"],
+  "prague-weekend-2023": ["city break", "food"],
+  "peru-bolivia-2024": ["adventure", "hiking", "culture"],
+  "amsterdam-tulips-2024": ["city break", "nature"],
+  "alps-cycling-2024": ["cycling", "adventure", "nature"],
+  "sicily-family-2024": ["family", "beach", "food"],
+  "istanbul-2024": ["city break", "culture", "food"],
+  "lapland-northern-lights-2025": ["winter", "nature", "adventure"],
+  "south-africa-safari-2025": ["adventure", "nature", "road trip"],
+  "mexico-yucatan-2025": ["beach", "culture"],
+  "baltic-road-trip-2025": ["road trip", "city break"],
+  "london-weekend-2025": ["city break", "culture"],
+  "australia-nz-2025": ["adventure", "nature", "road trip"],
+  "madeira-hiking-2026": ["hiking", "nature"],
+  "georgia-caucasus-2026": ["hiking", "food", "culture"],
+  "copenhagen-2027": ["city break"],
+};
+const slugOf = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 const db = new Client({ connectionString: connectionString("DATABASE_URL_UNPOOLED") });
 await db.connect();
@@ -56,8 +97,23 @@ try {
     );
     inserted += rowCount;
   }
+  let tagged = 0;
+  for (const [tripSlug, names] of Object.entries(TAGS)) {
+    const trip = (await db.query("SELECT id FROM trips WHERE slug = $1", [tripSlug])).rows[0];
+    if (!trip) continue;
+    const { rows } = await db.query(
+      `INSERT INTO tags (slug, name) SELECT s, n FROM unnest($1::text[], $2::text[]) AS t(s, n)
+       ON CONFLICT (slug) DO UPDATE SET slug = tags.slug RETURNING id`,
+      [names.map(slugOf), names],
+    );
+    const link = await db.query(
+      "INSERT INTO trip_tags (trip_id, tag_id) SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING",
+      [trip.id, rows.map((r) => r.id)],
+    );
+    tagged += link.rowCount;
+  }
   const { total } = (await db.query("SELECT count(*)::int AS total FROM trips")).rows[0];
-  console.log(`Inserted ${inserted} test trips (${total} trips in total).`);
+  console.log(`Inserted ${inserted} test trips (${total} trips in total), added ${tagged} trip tags.`);
 } finally {
   await db.end();
 }
