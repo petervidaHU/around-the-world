@@ -6,8 +6,10 @@ import { cacheLife, cacheTag } from "next/cache";
 import { randomUUID } from "node:crypto";
 import { getDb } from "./db";
 import type { PoolClient } from "pg";
+import { refreshStatsViewQuietly } from "./stats-refresh";
 import { setTripTags } from "./tags-repo";
 import type { Tag } from "./tags";
+import type { TripQuery } from "./trip-query";
 import { slugify, type Trip, type TripDraft, type TripImage } from "./trips";
 
 type TripRow = {
@@ -106,6 +108,11 @@ export async function listTrips(tag?: string): Promise<Trip[]> {
   return rows.map(toTrip);
 }
 
+async function selectTripBySlug(slug: string): Promise<Trip | undefined> {
+  const { rows } = await getDb().query<TripRow>(`SELECT ${COLUMNS} FROM trips WHERE slug = $1`, [slug]);
+  return rows[0] ? toTrip(rows[0]) : undefined;
+}
+
 export async function findTripBySlug(slug: string): Promise<Trip | undefined> {
   "use cache";
   cacheLife("hours");
@@ -114,9 +121,97 @@ export async function findTripBySlug(slug: string): Promise<Trip | undefined> {
   // (invalidate just this trip after an edit, leaving other trips cached).
   // `slug` is an argument, so it is automatically part of the cache key too.
   cacheTag(TRIPS_TAG, tripTag(slug));
+  return selectTripBySlug(slug);
+}
 
-  const { rows } = await getDb().query<TripRow>(`SELECT ${COLUMNS} FROM trips WHERE slug = $1`, [slug]);
-  return rows[0] ? toTrip(rows[0]) : undefined;
+// LEARN: read-modify-write must start from FRESH data. A PATCH handler that merged
+// its changes into a cached (possibly stale) copy could silently undo someone
+// else's edit, so the write paths of the API use this uncached variant.
+export const findTripBySlugFresh = selectTripBySlug;
+
+// Column each whitelisted sort name maps to. `lower()` makes text sorting
+// case-insensitive.
+const SORT_SQL: Record<TripQuery["sort"], string> = {
+  startDate: "start_date",
+  endDate: "end_date",
+  name: "lower(name)",
+  destination: "lower(destination)",
+  createdAt: "created_at",
+};
+
+// Escapes LIKE wildcards so a search for "100%" matches the text "100%" instead
+// of acting as a pattern.
+const escapeLike = (value: string) => value.replace(/[\\%_]/g, "\\$&");
+
+// UNCACHED search with filters, sorting and pagination. Used directly by the CSV
+// export (which streams page after page) and wrapped by `searchTrips` below.
+export async function queryTrips(query: TripQuery): Promise<{ items: Trip[]; total: number }> {
+  // Build the WHERE clause with numbered placeholders ($1, $2...). LEARN: values
+  // travel in `params`, NEVER inside the SQL string; that is what prevents SQL
+  // injection. Only the whitelisted ORDER BY column is interpolated.
+  const where: string[] = [];
+  const params: unknown[] = [];
+  const bind = (value: unknown) => `$${params.push(value)}`; // push returns the new length
+
+  if (query.q) {
+    const pattern = bind(`%${escapeLike(query.q)}%`);
+    where.push(
+      `(name ILIKE ${pattern} OR destination ILIKE ${pattern} OR notes ILIKE ${pattern} OR main_text ILIKE ${pattern})`,
+    );
+  }
+  if (query.tag) {
+    where.push(
+      `EXISTS (SELECT 1 FROM trip_tags tt JOIN tags g ON g.id = tt.tag_id WHERE tt.trip_id = trips.id AND g.slug = ${bind(query.tag)})`,
+    );
+  }
+  if (query.country) {
+    where.push(`EXISTS (SELECT 1 FROM unnest(countries) c WHERE lower(c) = lower(${bind(query.country)}))`);
+  }
+  if (query.year) {
+    // Overlap test: a trip from 28 Dec to 3 Jan belongs to BOTH years.
+    const year = bind(query.year);
+    where.push(`(start_date <= make_date(${year}, 12, 31) AND COALESCE(end_date, start_date) >= make_date(${year}, 1, 1))`);
+  }
+  const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+  const direction = query.order === "asc" ? "ASC" : "DESC";
+
+  // The count query needs the filter params only, not LIMIT/OFFSET.
+  const filterParams = [...params];
+  const limit = bind(query.pageSize);
+  const offset = bind((query.page - 1) * query.pageSize);
+  const pool = getDb();
+  // Two independent queries run in parallel on two pooled connections.
+  const [list, count] = await Promise.all([
+    pool.query<TripRow>(
+      // NULLS LAST keeps undated trips at the end for both directions; `slug` makes
+      // the order deterministic, which pagination needs (no duplicates between pages).
+      `SELECT ${COLUMNS} FROM trips ${whereSql} ORDER BY ${SORT_SQL[query.sort]} ${direction} NULLS LAST, slug LIMIT ${limit} OFFSET ${offset}`,
+      params,
+    ),
+    pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM trips ${whereSql}`, filterParams),
+  ]);
+  return { items: list.rows.map(toTrip), total: count.rows[0].total };
+}
+
+// Cached variant for GET /api/trips. LEARN: the whole `query` object is the cache
+// key, so every distinct combination of filters/page gets its own entry. That is
+// fine for a short lifetime (`minutes`); for unbounded free-text search you would
+// skip caching, or cache only the common cases.
+export async function searchTrips(query: TripQuery): Promise<{ items: Trip[]; total: number }> {
+  "use cache";
+  cacheLife("minutes");
+  cacheTag(TRIPS_TAG); // the same tag the Server Actions expire, so both write paths stay correct
+  return queryTrips(query);
+}
+
+// Cheap fingerprint of the whole table, used by the SSE endpoint to detect changes.
+export async function getTripsVersion(): Promise<{ count: number; version: string }> {
+  const { rows } = await getDb().query<{ count: number; version: string }>(
+    `SELECT count(*)::int AS count,
+            md5(coalesce(string_agg(slug || name || destination || notes || coalesce(start_date::text, ''), '|' ORDER BY slug), '')) AS version
+       FROM trips`,
+  );
+  return rows[0];
 }
 
 // Only the slugs, for `generateStaticParams` on the detail route.
@@ -178,7 +273,7 @@ const DRAFT_COLUMNS = "name, destination, start_date, end_date, notes, subtitle,
 
 export async function insertTrip(draft: TripDraft, image?: NewImage): Promise<string> {
   const slug = `${slugify(draft.name).slice(0, 180) || "trip"}-${randomUUID().slice(0, 8)}`;
-  return transaction(async (client) => {
+  const created = await transaction(async (client) => {
     const { rows } = await client.query<{ id: string }>(
       `INSERT INTO trips (slug, ${DRAFT_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
       [slug, ...draftValues(draft)],
@@ -187,12 +282,17 @@ export async function insertTrip(draft: TripDraft, image?: NewImage): Promise<st
     if (image) await attachImage(client, rows[0].id, image);
     return slug;
   });
+  // LEARN: refresh AFTER the transaction committed (the view must see the new row)
+  // and BEFORE the caller expires the cache tags, so the re-render that follows
+  // can never re-cache the old statistics.
+  await refreshStatsViewQuietly();
+  return created;
 }
 
 // `RETURNING slug` gives us the slug without a second query. `undefined` means
 // no row matched (already deleted), so there is nothing to invalidate.
 export async function updateTrip(id: string, draft: TripDraft, image?: NewImage): Promise<string | undefined> {
-  return transaction(async (client) => {
+  const slug = await transaction(async (client) => {
     const { rows } = await client.query<{ slug: string }>(
       `UPDATE trips SET name = $1, destination = $2, start_date = $3, end_date = $4, notes = $5,
          subtitle = $6, main_text = $7, countries = $8 WHERE id = $9 RETURNING slug`,
@@ -204,11 +304,14 @@ export async function updateTrip(id: string, draft: TripDraft, image?: NewImage)
     }
     return rows[0]?.slug;
   });
+  if (slug) await refreshStatsViewQuietly();
+  return slug;
 }
 
 export async function deleteTrip(id: string): Promise<string | undefined> {
   // trip_images rows go too: the foreign key is ON DELETE CASCADE.
   const { rows } = await getDb().query<{ slug: string }>("DELETE FROM trips WHERE id = $1 RETURNING slug", [id]);
+  if (rows[0]) await refreshStatsViewQuietly();
   return rows[0]?.slug;
 }
 

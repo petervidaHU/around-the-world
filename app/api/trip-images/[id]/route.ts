@@ -1,5 +1,10 @@
 import { getImageFile } from "@/lib/trips-repo";
 
+// WHO USES THIS? Every page that shows an uploaded trip photo. The HTML contains
+// <img src="/api/trip-images/<id>"> and the BROWSER fetches it. Images are stored
+// as bytes in Postgres, and an <img> tag can only load a URL, so a Route Handler
+// has to turn the database row back into an image response. Keep it.
+
 // LEARN: a Route Handler is a `route.ts` file exporting functions named after
 // HTTP methods. It returns a standard Web `Response` (no React involved), which
 // is what you want for binary data. `RouteContext<'/path/[param]'>` is a global

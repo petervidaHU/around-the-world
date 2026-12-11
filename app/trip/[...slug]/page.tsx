@@ -41,7 +41,20 @@ function formatDate(iso: string): string {
 export async function generateMetadata({ params }: TripPageProps): Promise<Metadata> {
   const { slug } = await params;
   const trip = await findTripBySlug(slug[0]);
-  return { title: trip ? trip.name : "Trip not found" };
+  if (!trip) return { title: "Trip not found" };
+  // LEARN: `openGraph.images` is what chat apps and social networks fetch to draw a
+  // link preview. We point it at the Route Handler from Phase 3 that renders a
+  // card with `ImageResponse`. The URL is relative; Next.js makes it absolute with
+  // `metadataBase` (set in the root layout).
+  return {
+    title: trip.name,
+    description: trip.subtitle || trip.notes || undefined,
+    openGraph: {
+      title: trip.name,
+      description: trip.subtitle || trip.notes || undefined,
+      images: [{ url: `/api/trips/${trip.slug}/og`, width: 1200, height: 630, alt: trip.name }],
+    },
+  };
 }
 
 function TripSkeleton() {

@@ -2,6 +2,7 @@
 // Safe to run repeatedly: existing slugs are skipped. Usage: npm run db:seed-test
 import { Client } from "pg";
 import { connectionString } from "../lib/connection-string.mjs";
+import { STORIES } from "../db/trip-stories.mjs";
 
 // [slug, name, destination, start, end, notes, subtitle, countries]
 const TRIPS = [
@@ -89,11 +90,12 @@ await db.connect();
 let inserted = 0;
 try {
   for (const [slug, name, destination, start, end, notes, subtitle, countries] of TRIPS) {
-    const mainText = subtitle ? `${notes}.\n\n${subtitle}: test trip text for ${destination}.` : null;
+    const story = STORIES[slug];
+    const mainText = story?.text ?? null;
     const { rowCount } = await db.query(
       `INSERT INTO trips (slug, name, destination, start_date, end_date, notes, subtitle, main_text, countries)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (slug) DO NOTHING`,
-      [slug, name, destination, start, end, notes, subtitle, mainText, countries],
+      [slug, name, destination, start, end, notes, subtitle ?? story?.subtitle ?? null, mainText, countries],
     );
     inserted += rowCount;
   }
@@ -112,6 +114,7 @@ try {
     );
     tagged += link.rowCount;
   }
+  await db.query("REFRESH MATERIALIZED VIEW stats_yearly"); // rows were inserted with plain SQL
   const { total } = (await db.query("SELECT count(*)::int AS total FROM trips")).rows[0];
   console.log(`Inserted ${inserted} test trips (${total} trips in total), added ${tagged} trip tags.`);
 } finally {

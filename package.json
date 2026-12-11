@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "db:setup": "node --env-file=.env.local scripts/db-setup.mjs",
-    "db:seed-test": "node --env-file=.env.local scripts/db-seed-test.mjs"
+    "db:seed-test": "node --env-file=.env.local scripts/db-seed-test.mjs",
+    "db:seed-stories": "node --env-file=.env.local scripts/db-seed-stories.mjs",
+    "db:refresh-stats": "node --env-file=.env.local scripts/db-refresh-stats.mjs"
   },
   "dependencies": {
     "@neon/config": "^1.14.17",

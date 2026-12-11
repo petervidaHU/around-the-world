@@ -25,38 +25,61 @@ export const tagNameSchema = z
   .max(40, "Tag names are at most 40 characters.")
   .refine((v) => slugify(v) !== "", "Use at least one letter or number.");
 
+// "Beach, hiking, Beach" -> ["Beach", "hiking"]: dedupe by slug, keep the first spelling.
+export function dedupeTagNames(names: string[]): string[] {
+  const seen = new Map<string, string>();
+  for (const raw of names) {
+    const name = raw.trim();
+    if (name && !seen.has(slugify(name))) seen.set(slugify(name), name);
+  }
+  return [...seen.values()];
+}
+
+// LEARN: the plain text fields are shared by the HTML-form schema and the JSON
+// API schema below, so a rule (like "name is at most 200 characters") is written
+// ONCE and both entry points stay consistent. `.default("")` lets API clients
+// omit optional fields; forms always send them anyway.
+const baseFields = {
+  name: text(200).min(1, "Name is required."),
+  destination: text(200).default(""),
+  startDate: date.default(""),
+  endDate: date.default(""),
+  notes: text(2000).default(""),
+  subtitle: text(200).default(""),
+  mainText: text(20000).default(""),
+};
+
+// Cross-field rule, written once. The error is attached to `endDate` so the form
+// shows it under that input and the API reports it under `details.endDate`.
+const endNotBeforeStart = {
+  check: (t: { startDate: string; endDate: string }) => !t.startDate || !t.endDate || t.endDate >= t.startDate,
+  params: { path: ["endDate"], message: "End date must not be before the start date." },
+};
+
+const countryList = z.array(z.string().trim().min(1).max(80, "A country name is too long.")).max(30, "At most 30 countries.");
+const tagList = z.array(tagNameSchema).max(15, "At most 15 tags per trip.");
+
+// Shape of an HTML form: ONE text input per list, "Italy, France" -> ["Italy", "France"].
 export const tripSchema = z
   .object({
-    name: text(200).min(1, "Name is required."),
-    destination: text(200),
-    startDate: date,
-    endDate: date,
-    notes: text(2000),
-    subtitle: text(200),
-    mainText: text(20000),
-    // The form has ONE text input; "Italy, France" becomes ["Italy", "France"].
+    ...baseFields,
     countries: z
       .string()
       .transform((v) => v.split(",").map((c) => c.trim()).filter(Boolean))
-      .pipe(z.array(z.string().max(80, "A country name is too long.")).max(30, "At most 30 countries.")),
-    tags: z
-      .string()
-      .transform((v) => {
-        // "Beach, hiking, Beach" -> ["Beach", "hiking"]: dedupe by slug, keep first spelling.
-        const seen = new Map<string, string>();
-        for (const part of v.split(",")) {
-          const name = part.trim();
-          if (name && !seen.has(slugify(name))) seen.set(slugify(name), name);
-        }
-        return [...seen.values()];
-      })
-      .pipe(z.array(tagNameSchema).max(15, "At most 15 tags per trip.")),
+      .pipe(countryList),
+    tags: z.string().transform((v) => dedupeTagNames(v.split(","))).pipe(tagList),
   })
-  // Cross-field rule: error is attached to `endDate` so it shows under that input.
-  .refine((t) => !t.startDate || !t.endDate || t.endDate >= t.startDate, {
-    path: ["endDate"],
-    message: "End date must not be before the start date.",
-  });
+  .refine(endNotBeforeStart.check, endNotBeforeStart.params);
+
+// Shape of a JSON API body: real arrays. `strictObject` REJECTS unknown keys, so a
+// typo like "startdate" is a 400 instead of being silently ignored.
+export const tripJsonSchema = z
+  .strictObject({
+    ...baseFields,
+    countries: countryList.default([]),
+    tags: tagList.transform(dedupeTagNames).default([]),
+  })
+  .refine(endNotBeforeStart.check, endNotBeforeStart.params);
 
 export const imageMetaSchema = z.object({ alt: text(200), caption: text(300) });
 

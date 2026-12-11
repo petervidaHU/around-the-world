@@ -18,6 +18,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  // LEARN: base for turning relative metadata URLs (like the Open Graph image) into
+  // absolute ones, which crawlers require. Set SITE_URL in production.
+  metadataBase: new URL(process.env.SITE_URL || "http://localhost:3000"),
   title: {
     default: APP_NAME,
     template: `%s · ${APP_NAME}`,

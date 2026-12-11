@@ -24,3 +24,24 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Chart tokens for the statistics page. Marks use ONE hue (blue, the reference
+   palette's step for series 1) because every chart here encodes magnitude;
+   `--viz-muted` is the de-emphasis gray used when one bar is highlighted. Text
+   never uses the series color: labels and values use the --viz-text-* tokens. */
+.viz {
+  --viz-series-1: #257de0;
+  --viz-muted: #c4c4c4;
+  --viz-grid: rgba(0, 0, 0, 0.09);
+  --viz-text: #191919;
+  --viz-text-2: #666666;
+}
+@media (prefers-color-scheme: dark) {
+  .viz {
+    --viz-series-1: #338ced;
+    --viz-muted: #4d4d4d;
+    --viz-grid: rgba(255, 255, 255, 0.12);
+    --viz-text: #efefef;
+    --viz-text-2: #9c9c9c;
+  }
+}
