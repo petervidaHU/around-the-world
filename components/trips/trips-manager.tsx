@@ -1,16 +1,18 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, useTransition, type FormEvent } from "react";
 import Link from "next/link";
-import { EMPTY_TRIP_DRAFT, SEED_TRIPS, TRIP_FIELDS, slugify, type Trip, type TripDraft } from "@/lib/trips";
+import { createTripAction, deleteTripAction, updateTripAction, type ActionResult } from "@/app/trips/actions";
+import { EMPTY_TRIP_DRAFT, TRIP_FIELDS, type Trip, type TripDraft } from "@/lib/trips";
 
 const inputClass =
   "w-full rounded-md border border-black/15 bg-white px-2 py-1 text-sm dark:border-white/15 dark:bg-zinc-900";
 const buttonClass =
   "rounded-md px-3 py-1 text-sm font-medium transition-colors disabled:opacity-50";
 
-export function TripsManager() {
-  const [trips, setTrips] = useState<Trip[]>(SEED_TRIPS);
+export function TripsManager({ trips }: { trips: Trip[] }) {
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<TripDraft>(EMPTY_TRIP_DRAFT);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -22,12 +24,19 @@ export function TripsManager() {
     setAdding(true);
   }
 
+  // Runs a Server Action; the action refreshes `trips` when it succeeds.
+  function mutate(action: () => Promise<ActionResult>, onSuccess: () => void) {
+    setError(null);
+    startTransition(async () => {
+      const result = await action().catch(() => ({ ok: false as const, error: "Could not reach the server." }));
+      if (result.ok) onSuccess();
+      else setError(result.error);
+    });
+  }
+
   function saveNew(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const id = crypto.randomUUID();
-    const slug = `${slugify(draft.name) || "trip"}-${id.slice(0, 8)}`;
-    setTrips((prev) => [...prev, { id, slug, ...draft }]);
-    setAdding(false);
+    mutate(() => createTripAction(draft), () => setAdding(false));
   }
 
   function startEdit(trip: Trip) {
@@ -44,14 +53,12 @@ export function TripsManager() {
 
   function saveEdit(event: FormEvent<HTMLFormElement>, id: string) {
     event.preventDefault();
-    setTrips((prev) => prev.map((t) => (t.id === id ? { ...t, ...editDraft } : t)));
-    setEditingId(null);
+    mutate(() => updateTripAction(id, editDraft), () => setEditingId(null));
   }
 
   function remove(id: string) {
     if (!window.confirm("Delete this trip?")) return;
-    setTrips((prev) => prev.filter((t) => t.id !== id));
-    if (editingId === id) setEditingId(null);
+    mutate(() => deleteTripAction(id), () => setEditingId((current) => (current === id ? null : current)));
   }
 
   return (
@@ -65,6 +72,12 @@ export function TripsManager() {
           Add new
         </button>
       </div>
+
+      {error && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          {error}
+        </p>
+      )}
 
       {adding && (
         <form
@@ -84,7 +97,7 @@ export function TripsManager() {
             </label>
           ))}
           <div className="flex gap-2 sm:col-span-2">
-            <button type="submit" className={`${buttonClass} bg-emerald-600 text-white hover:bg-emerald-700`}>
+            <button type="submit" disabled={pending} className={`${buttonClass} bg-emerald-600 text-white hover:bg-emerald-700`}>
               Save
             </button>
             <button
@@ -139,7 +152,7 @@ export function TripsManager() {
                         </label>
                       ))}
                       <div className="flex items-end gap-2 lg:col-span-1">
-                        <button type="submit" className={`${buttonClass} bg-emerald-600 text-white hover:bg-emerald-700`}>
+                        <button type="submit" disabled={pending} className={`${buttonClass} bg-emerald-600 text-white hover:bg-emerald-700`}>
                           Save
                         </button>
                         <button
@@ -177,6 +190,7 @@ export function TripsManager() {
                       <button
                         type="button"
                         onClick={() => remove(trip.id)}
+                        disabled={pending}
                         className={`${buttonClass} bg-red-600 text-white hover:bg-red-700`}
                       >
                         Delete

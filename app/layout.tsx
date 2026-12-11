@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { SiteHeader } from "@/components/site-header";
@@ -33,7 +34,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="flex min-h-full flex-col font-sans">
         <SiteHeader />
         <div className="flex flex-1">
-          <SiteSidebar />
+          {/* usePathname() is unknown while prerendering /trip/[...slug] */}
+          <Suspense fallback={<div className="w-56 shrink-0 border-r border-black/10 dark:border-white/10" />}>
+            <SiteSidebar />
+          </Suspense>
           <main className="flex-1 min-w-0 p-6">{children}</main>
         </div>
         <SiteFooter />

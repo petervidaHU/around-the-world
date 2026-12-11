@@ -1,21 +1,25 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { connection } from "next/server";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
 import { FigureImage } from "@/components/figure-image";
 import { PageSubtitle } from "@/components/page-subtitle";
 import { PageTitle } from "@/components/page-title";
-import { getAllTripSlugs, getTripBySlug } from "@/lib/trips";
+import { findTripBySlug } from "@/lib/trips-repo";
 
 type TripPageProps = {
   params: Promise<{ slug: string[] }>;
 };
 
-export function generateStaticParams() {
-  return getAllTripSlugs().map((slug) => ({ slug: [slug] }));
-}
+// One query per request, shared by the metadata and the page.
+const getTrip = cache(async (slug: string) => {
+  await connection();
+  return findTripBySlug(slug);
+});
 
 function formatDate(iso: string): string {
+  if (!iso) return "?";
   return new Intl.DateTimeFormat("en-GB", {
     day: "numeric",
     month: "long",
@@ -26,7 +30,7 @@ function formatDate(iso: string): string {
 
 export async function generateMetadata({ params }: TripPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const trip = getTripBySlug(slug.join("/"));
+  const trip = await getTrip(slug.join("/"));
   return { title: trip ? trip.name : "Trip not found" };
 }
 
@@ -46,7 +50,7 @@ function TripSkeleton() {
 // rest of the page can render without waiting for it.
 async function TripContent({ params }: TripPageProps) {
   const { slug } = await params;
-  const trip = getTripBySlug(slug.join("/"));
+  const trip = await getTrip(slug.join("/"));
 
   if (!trip) {
     notFound();
@@ -61,9 +65,11 @@ async function TripContent({ params }: TripPageProps) {
       <header className="flex flex-col gap-2">
         <PageTitle>{trip.name}</PageTitle>
         {trip.subtitle && <PageSubtitle>{trip.subtitle}</PageSubtitle>}
-        <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
-          {formatDate(trip.startDate)} – {formatDate(trip.endDate)}
-        </p>
+        {(trip.startDate || trip.endDate) && (
+          <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+            {formatDate(trip.startDate)} – {formatDate(trip.endDate)}
+          </p>
+        )}
       </header>
 
       {trip.countries && trip.countries.length > 0 && (
